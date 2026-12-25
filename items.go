@@ -9,6 +9,7 @@ import (
 	"maps"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,8 @@ func (e *StaleError) Error() string {
 // One is enough for others to find it, more last longer. Zero means that the
 // network is not there or that its nodes refused.
 type Stored struct{ IPv4, IPv6 int }
+
+func storedOf(n [families]int) Stored { return Stored{IPv4: n[0], IPv6: n[1]} }
 
 // Get returns the newest item under key and salt. It searches both networks
 // at once. After the first item it waits for the queries still under way,
@@ -214,50 +217,59 @@ func (d *DHT) places(ctx context.Context, g goal, sig []byte) (placement, error)
 	return p, cmp.Or(err, outcomeOf(errs))
 }
 
-// put sends args to all nodes found. The error is nil if one took it. The
+// put stores args at all nodes found. The error is nil if one took it. The
 // number is how many refused since they got another item after the search.
 func (d *DHT) put(ctx context.Context, p placement, args dict) (Stored, int, error) {
-	var stored [families]int
+	var late atomic.Int64
+	taken, err := d.hand(ctx, p.nodes, func(n *network, c *candidate) error {
+		a := maps.Clone(args)
+		a[argToken] = text(c.token)
+		if c.seq != nil && args[argSeq].kind != 0 {
+			a["cas"] = number(*c.seq) // so that nothing that came since is lost
+		}
+		_, err := n.ask(ctx, c.Addr, methodPut, a)
+		if e, ok := errors.AsType[*refusal](err); ok && (e.code == codeOtherSeq || e.code == codeLowerSeq) {
+			late.Add(1)
+		}
+		return err
+	})
+	for i, n := range d.networks {
+		if p.kept[i] {
+			taken[i] = closestNodes
+			err = nil
+		} else if taken[i] == closestNodes {
+			n.keep(p.target, p.sig)
+		}
+	}
+	return storedOf(taken), int(late.Load()), err
+}
+
+// hand does give for all nodes at once and returns how many of each network
+// it succeeded for. The error is nil if there was one.
+func (d *DHT) hand(ctx context.Context, nodes [families][]*candidate, give func(*network, *candidate) error) ([families]int, error) {
+	var taken [families]int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	late, failed := 0, ErrNoAnswer
-	for i, list := range p.nodes {
+	failed := ErrNoAnswer
+	for i, list := range nodes {
 		for _, c := range list {
 			wg.Go(func() {
-				a := dict{argToken: text(c.token)}
-				maps.Copy(a, args)
-				if c.seq != nil && args[argSeq].kind != 0 {
-					a["cas"] = number(*c.seq) // so that nothing that came since is lost
-				}
-				_, err := d.networks[i].ask(ctx, c.Addr, methodPut, a)
+				err := give(d.networks[i], c)
 				mu.Lock()
 				defer mu.Unlock()
-				e, refused := errors.AsType[*refusal](err)
-				switch {
-				case err == nil:
-					stored[i]++
-				case refused && (e.code == codeOtherSeq || e.code == codeLowerSeq):
-					late++
-					failed = err
-				case !errors.Is(err, errTimeout):
+				if err == nil {
+					taken[i]++
+				} else if !errors.Is(err, errTimeout) {
 					failed = err
 				}
 			})
 		}
 	}
 	wg.Wait()
-	for i, n := range d.networks {
-		if p.kept[i] {
-			stored[i] = closestNodes
-		} else if stored[i] == closestNodes {
-			n.keep(p.target, p.sig)
-		}
+	if storedOf(taken) != (Stored{}) {
+		return taken, nil
 	}
-	s := Stored{IPv4: stored[0], IPv6: stored[1]}
-	if s == (Stored{}) {
-		return s, late, failed
-	}
-	return s, late, nil
+	return taken, cmp.Or(context.Cause(ctx), failed)
 }
 
 // kept is something that eight nodes took.

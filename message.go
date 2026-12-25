@@ -6,14 +6,17 @@ import (
 	"slices"
 )
 
-// The queries of BEP 5 and BEP 44.
+// The queries of BEP 5 and BEP 44, and their arguments.
 const (
 	methodPing     = "ping"
 	methodFindNode = "find_node"
 	methodGet      = "get"
 	methodPut      = "put"
+	methodGetPeers = "get_peers"
+	methodAnnounce = "announce_peer"
 
 	argTarget = "target"
+	argHash   = "info_hash"
 	argToken  = "token"
 	argSeq    = "seq"
 )

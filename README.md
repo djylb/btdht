@@ -1,11 +1,13 @@
 # btdht
 
 A client of the public BitTorrent DHT for Go. Store and find small signed
-items there, for example the current address of a machine. There is no server
-to run and no account.
+items there, for example the current address of a machine, or the peers of a
+torrent. There is no server to run and no account.
 
 - Items of [BEP 44](https://www.bittorrent.org/beps/bep_0044.html): signed ones
   that their owner can replace, and plain values. Everything found is checked.
+- The peers of a torrent, found and announced
+  ([BEP 5](https://www.bittorrent.org/beps/bep_0005.html)).
 - The DHT of IPv4 and that of IPv6 at once
   ([BEP 32](https://www.bittorrent.org/beps/bep_0032.html)).
 - Repeated polling of one item for four small packets each time.
@@ -49,6 +51,20 @@ changed since it was read.
 
 `d.State()` returns the nodes known. Save it and pass it as `Config.State`
 next time: the client then starts without the public bootstrap nodes.
+
+### Peers of a torrent
+
+```go
+for peer, err := range d.Peers(ctx, infoHash) { // as they are found
+	if err != nil {
+		return err
+	}
+	connect(peer)
+}
+stored, err := d.Announce(ctx, infoHash, port) // 0 for the port of the DHT
+```
+
+`Closest` finds the nodes around an ID, and `Ping` asks one for its ID.
 
 ### Share a port
 

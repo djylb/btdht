@@ -12,6 +12,9 @@
 // and nothing between its calls. Get and Put search both networks each time.
 // A Watcher asks for one item again and again at little cost.
 //
+// Peers and Announce are what BitTorrent uses the DHT for. Closest and Ping
+// ask for nodes.
+//
 // Everything in the DHT is public: the nodes asked see the address of the
 // client and what it looks for. Encrypt what others must not read, and
 // derive the key pair from a secret if they must not find it.

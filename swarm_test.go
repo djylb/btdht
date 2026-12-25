@@ -96,8 +96,8 @@ func refuse(code int64) dict {
 	return dict{"e": {raw: appendValue(append([]byte("l"), appendValue(nil, number(code))...), text("bade"))}, "y": text("e")}
 }
 
-// answer is what the node says to a query, nil for nothing.
-func (n *fake) answer(q dict) dict {
+// answer is what the node says to a query.
+func (n *fake) answer(q dict, from netip.AddrPort) dict {
 	args, method := q["a"].dict, string(q["q"].str)
 	r := dict{"id": text(n.id[:])}
 	if q["ro"].num != 1 || len(args["id"].str) != len(ID{}) {
@@ -106,19 +106,24 @@ func (n *fake) answer(q dict) dict {
 	token := "of " + n.addr.String()
 	switch method {
 	case methodPing:
-	case methodFindNode, methodGet, "get_peers":
+	case methodFindNode, methodGet, methodGetPeers:
 		n.find(method, args, r)
 		if method != methodFindNode {
 			r[argToken] = text(token)
 		}
-	case methodPut, "announce_peer":
+	case methodPut, methodAnnounce:
 		if string(args[argToken].str) != token {
 			return refuse(203)
 		}
-		if method == methodPut {
-			if code := n.store(args); code != 0 {
-				return refuse(code)
+		if method == methodAnnounce {
+			at := netip.AddrPortFrom(from.Addr(), uint16(args["port"].num))
+			if args["implied_port"].num == 1 {
+				at = from
 			}
+			hash := ID(args[argHash].str)
+			n.peers[hash] = append(n.peers[hash], at)
+		} else if code := n.store(args); code != 0 {
+			return refuse(code)
 		}
 	default:
 		return refuse(codeUnknownMethod)
@@ -128,8 +133,8 @@ func (n *fake) answer(q dict) dict {
 
 func (n *fake) find(method string, args, r dict) {
 	key := argTarget
-	if method == "get_peers" {
-		key = "info_hash"
+	if method == methodGetPeers {
+		key = argHash
 	}
 	target := ID(args[key].str)
 	var contacts []byte
@@ -141,6 +146,13 @@ func (n *fake) find(method string, args, r dict) {
 		name = "nodes6"
 	}
 	r[name] = text(contacts)
+	if peers := n.peers[target]; method == methodGetPeers && len(peers) > 0 {
+		list := []byte("l")
+		for _, p := range peers {
+			list = appendString(list, appendEndpoint(nil, p))
+		}
+		r["values"] = encoded(append(list, 'e'))
+	}
 	it, ok := n.items[target]
 	if method != methodGet || !ok || time.Since(n.at[target]) >= expiry {
 		return
@@ -248,8 +260,8 @@ func (c *pipe) WriteTo(b []byte, to net.Addr) (int, error) {
 	if n.noItems && (method == methodGet || method == methodPut) {
 		return len(b), nil
 	}
-	reply := n.answer(q.dict)
 	from := seenAt(f)
+	reply := n.answer(q.dict, from)
 	if n.port != 0 {
 		from = netip.AddrPortFrom(from.Addr(), uint16(n.port))
 	}

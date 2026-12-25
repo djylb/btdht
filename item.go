@@ -20,8 +20,8 @@ const (
 
 // ErrInvalid is an item that nodes would refuse: a wrong signature, a value
 // that is not bencoded or too long, a salt that is too long, or a negative
-// sequence number.
-var ErrInvalid = errors.New("btdht: invalid item")
+// sequence number. It is also an address that is none.
+var ErrInvalid = errors.New("btdht: invalid argument")
 
 // Bytes encodes b as the value of an item. Values may be anything that is
 // bencoded; this is the simple case.

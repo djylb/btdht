@@ -84,8 +84,8 @@ func (d *DHT) Announce(ctx context.Context, infoHash ID, port uint16) (Stored, e
 		if port == 0 {
 			args["implied_port"] = number(1)
 		}
-		_, err := n.ask(ctx, c.Addr, methodAnnounce, args)
-		return err
+		_, refused := n.ask(ctx, c.Addr, methodAnnounce, args)
+		return refused
 	})
 	return storedOf(taken), err
 }

@@ -45,7 +45,10 @@ func TestPeers(t *testing.T) {
 		}
 
 		// A loop that ends early ends the search.
-		for range d.Peers(t.Context(), hash) {
+		for _, err := range d.Peers(t.Context(), hash) {
+			if err != nil {
+				t.Error(err)
+			}
 			break
 		}
 		s.count()

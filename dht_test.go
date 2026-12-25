@@ -506,6 +506,27 @@ func TestLimits(t *testing.T) {
 	})
 }
 
+// Calls that end while they wait for their turn do not delay the ones after.
+func TestAbandonedCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newSwarm(300).client(t)
+		for i := range byte(20) {
+			if _, err := c.Put(t.Context(), sign(t, key(100+i), 1, "x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 200 {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+			_, _ = c.Get(ctx, public(key(100)), []byte("s"))
+			cancel()
+		}
+		start := time.Now()
+		if _, err := c.Get(t.Context(), public(key(100)), []byte("s")); err != nil || time.Since(start) > 30*time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+	})
+}
+
 // A node that names ever closer nodes does not keep a search going for ever.
 func TestEndlessNodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

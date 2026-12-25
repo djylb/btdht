@@ -73,6 +73,9 @@ func (c *Client) admit(ctx context.Context) error {
 	case <-c.closed:
 		err = ErrClosed
 	}
+	c.mu.Lock()
+	c.pace.budget = c.pace.budget.Add(-perQuery) // nothing was sent
+	c.mu.Unlock()
 	<-c.slots
 	return err
 }

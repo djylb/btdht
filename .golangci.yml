@@ -26,6 +26,8 @@ linters:
     - mnd
     # The decoder handles each type in one switch.
     - cyclop
+    # The codec and the limits are tested from inside.
+    - testpackage
     # Tests run in synctest bubbles and take milliseconds.
     - paralleltest
     - tparallel

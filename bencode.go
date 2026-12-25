@@ -1,4 +1,4 @@
-package dhtitem
+package btdht
 
 import (
 	"bytes"
@@ -8,102 +8,130 @@ import (
 )
 
 // maxDepth is more nesting than any message of the protocol has.
-const maxDepth = 8
+const maxDepth = 16
 
-var errBencode = errors.New("dhtitem: malformed bencoding")
+var errBencode = errors.New("btdht: malformed bencoding")
 
-// dict is a decoded dictionary. Its values are int64, []byte, []any or dict.
-type dict map[string]any
-
-func (d dict) str(key string) []byte {
-	b, _ := d[key].([]byte)
-	return b
+// value is a decoded bencoded value: exactly one of its parts is set, by
+// kind. raw is its encoding, as it came.
+type value struct {
+	dict dict
+	raw  []byte
+	str  []byte
+	list []value
+	num  int64
+	kind byte // 'i', 'l', 'd' or 's'
 }
 
-func (d dict) dict(key string) dict {
-	v, _ := d[key].(dict)
-	return v
-}
+type dict map[string]value
+
+// Shorthands for the messages this package writes.
+func text[T []byte | string](s T) value { return value{kind: 's', str: []byte(s)} }
+func number(n int64) value              { return value{kind: 'i', num: n} }
+func table(d dict) value                { return value{kind: 'd', dict: d} }
+func encoded(raw []byte) value          { return value{raw: raw} }
 
 func appendString[T []byte | string](b []byte, s T) []byte {
 	b = strconv.AppendInt(b, int64(len(s)), 10)
 	return append(append(b, ':'), s...)
 }
 
-// appendDict writes d, whose values are int64, []byte or dict, with its keys
-// in order.
-func appendDict(b []byte, d dict) []byte {
-	keys := make([]string, 0, len(d))
-	for k := range d {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	b = append(b, 'd')
-	for _, k := range keys {
-		b = appendString(b, k)
-		switch v := d[k].(type) {
-		case int64:
-			b = append(strconv.AppendInt(append(b, 'i'), v, 10), 'e')
-		case []byte:
-			b = appendString(b, v)
-		case dict:
-			b = appendDict(b, v)
+// appendValue writes v. A value with only raw is written as it is.
+func appendValue(b []byte, v value) []byte {
+	switch v.kind {
+	case 'i':
+		return append(strconv.AppendInt(append(b, 'i'), v.num, 10), 'e')
+	case 's':
+		return appendString(b, v.str)
+	case 'd':
+		keys := make([]string, 0, len(v.dict))
+		for k := range v.dict {
+			keys = append(keys, k)
 		}
+		slices.Sort(keys)
+		b = append(b, 'd')
+		for _, k := range keys {
+			b = appendValue(appendString(b, k), v.dict[k])
+		}
+		return append(b, 'e')
+	default:
+		return append(b, v.raw...)
 	}
-	return append(b, 'e')
 }
 
-// parseDict reads a message. Its strings are parts of b.
-func parseDict(b []byte) (dict, error) {
-	p := parser{b}
+// parseValue reads one value that fills b. Its parts are parts of b. A strict
+// reading accepts only the one encoding that a value has: BEP 44 refuses
+// items in another. Messages are read leniently, as others write them.
+func parseValue(b []byte, strict bool) (value, error) {
+	p := parser{b, strict}
 	v, err := p.value(maxDepth)
-	if err != nil {
-		return nil, err
+	if err == nil && strict && len(p.b) > 0 {
+		err = errBencode
 	}
-	d, ok := v.(dict)
-	if !ok {
-		return nil, errBencode
-	}
-	return d, nil
+	return v, err
 }
 
-type parser struct{ b []byte }
+type parser struct {
+	b      []byte
+	strict bool
+}
 
-func (p *parser) value(depth int) (any, error) {
+func (p *parser) value(depth int) (value, error) {
 	if len(p.b) == 0 || depth == 0 {
-		return nil, errBencode
+		return value{}, errBencode
 	}
-	switch p.b[0] {
+	from := p.b
+	v := value{kind: p.b[0]}
+	var err error
+	switch v.kind {
 	case 'i':
 		p.b = p.b[1:]
-		return p.number('e')
+		v.num, err = p.number('e')
 	case 'l':
 		p.b = p.b[1:]
-		list := []any{}
-		for !p.end() {
-			v, err := p.value(depth - 1)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, v)
-		}
-		return list, nil
+		v.list, err = p.list(depth)
 	case 'd':
 		p.b = p.b[1:]
-		d := dict{}
-		for !p.end() {
-			k, err := p.string()
-			if err != nil {
-				return nil, err
-			}
-			if d[string(k)], err = p.value(depth - 1); err != nil {
-				return nil, err
-			}
-		}
-		return d, nil
+		v.dict, err = p.dict(depth)
 	default:
-		return p.string()
+		v.kind = 's'
+		v.str, err = p.string()
 	}
+	n := len(from) - len(p.b)
+	v.raw = from[:n:n]
+	return v, err
+}
+
+func (p *parser) list(depth int) ([]value, error) {
+	var list []value
+	for !p.end() {
+		v, err := p.value(depth - 1)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	return list, nil
+}
+
+func (p *parser) dict(depth int) (dict, error) {
+	d := dict{}
+	last := ""
+	for !p.end() {
+		k, err := p.string()
+		if err != nil {
+			return nil, err
+		}
+		key := string(k)
+		if p.strict && len(d) > 0 && key <= last {
+			return nil, errBencode
+		}
+		last = key
+		if d[key], err = p.value(depth - 1); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
 }
 
 // end consumes the end of a list or dictionary if it is next.
@@ -121,7 +149,7 @@ func (p *parser) number(until byte) (int64, error) {
 		return 0, errBencode
 	}
 	n, err := strconv.ParseInt(string(digits), 10, 64)
-	if err != nil {
+	if err != nil || p.strict && strconv.FormatInt(n, 10) != string(digits) {
 		return 0, errBencode
 	}
 	p.b = rest

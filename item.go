@@ -1,45 +1,60 @@
-package dhtitem
+package btdht
 
 import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha1" //nolint:gosec // the protocol places items by SHA-1
 	"errors"
+	"slices"
 	"strconv"
 )
 
 // Limits of BEP 44.
 const (
-	// MaxValue is the longest value of an item. With its length prefix it
-	// fills the 1000 bytes that every node has to accept.
-	MaxValue = 996
+	// MaxValue is the longest value, in its encoding. Bytes adds four to a
+	// string of the longest kind, so that leaves 996.
+	MaxValue = 1000
 	// MaxSalt is the longest salt.
 	MaxSalt = 64
 )
 
 // ErrInvalid is an item that nodes would refuse: a wrong signature, a value
-// or salt that is too long, or a negative sequence number.
-var ErrInvalid = errors.New("dhtitem: invalid item")
+// that is not bencoded or too long, a salt that is too long, or a negative
+// sequence number.
+var ErrInvalid = errors.New("btdht: invalid item")
 
-// ID is a node ID, or the place of an item among them.
-type ID [sha1.Size]byte
+// Bytes encodes b as the value of an item. Values may be anything that is
+// bencoded; this is the simple case.
+func Bytes(b []byte) []byte { return appendString(nil, b) }
+
+// ParseBytes returns what Bytes encoded, and false for a value of another
+// kind.
+func ParseBytes(value []byte) ([]byte, bool) {
+	v, err := parseValue(value, true)
+	return bytes.Clone(v.str), err == nil && v.kind == 's'
+}
 
 // Target is the place of the item with this key and salt.
 func Target(key ed25519.PublicKey, salt []byte) ID {
-	return sha1.Sum(append(bytes.Clone(key), salt...)) //nolint:gosec // the protocol places items by SHA-1
+	return sha1.Sum(slices.Concat(key, salt)) //nolint:gosec // see above
 }
+
+// ValueTarget is the place of an item without a key, which follows from its
+// value.
+func ValueTarget(value []byte) ID { return sha1.Sum(value) } //nolint:gosec // see above
 
 // Item is a signed value.
 type Item struct {
-	Key   ed25519.PublicKey
-	Salt  []byte
+	Key  ed25519.PublicKey
+	Salt []byte
+	// Value is bencoded, see Bytes.
 	Value []byte
 	Sig   []byte
 	// Seq orders the items of a key and salt: nodes keep the highest.
 	Seq int64
 }
 
-// Sign makes the item that holds value.
+// Sign makes the item that holds value, which is bencoded, see Bytes.
 func Sign(key ed25519.PrivateKey, salt []byte, seq int64, value []byte) (Item, error) {
 	it := Item{Salt: bytes.Clone(salt), Value: bytes.Clone(value), Seq: seq}
 	if len(key) != ed25519.PrivateKeySize || !it.fits() {
@@ -59,7 +74,12 @@ func (it *Item) Verify() error {
 }
 
 func (it *Item) fits() bool {
-	return it.Seq >= 0 && len(it.Value) <= MaxValue && len(it.Salt) <= MaxSalt
+	return it.Seq >= 0 && len(it.Salt) <= MaxSalt && validValue(it.Value)
+}
+
+func validValue(b []byte) bool {
+	_, err := parseValue(b, true)
+	return err == nil && len(b) <= MaxValue
 }
 
 // signed is what the signature covers.
@@ -69,5 +89,5 @@ func (it *Item) signed() []byte {
 		b = appendString(append(b, "4:salt"...), it.Salt)
 	}
 	b = strconv.AppendInt(append(b, "3:seqi"...), it.Seq, 10)
-	return appendString(append(b, "e1:v"...), it.Value)
+	return append(append(b, "e1:v"...), it.Value...)
 }

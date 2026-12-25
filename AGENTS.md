@@ -8,5 +8,7 @@
   the DHT, and time is that of a synctest bubble.
 - The client answers no queries. It never sends to private addresses, and
   every search has a bound on its packets: nodes are not trusted.
+- The limits in `polite.go` hold for every path that sends. Do not add one that
+  goes around `Client.ask`.
 - Commit subjects are short, English and imperative.
 - Never commit host names, IP addresses or credentials.

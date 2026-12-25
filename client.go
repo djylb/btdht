@@ -30,6 +30,7 @@ var (
 	// ErrClosed is returned by a closed Client.
 	ErrClosed = errors.New("dhtitem: client is closed")
 
+	errNoConn  = errors.New("dhtitem: Config.Conn is nil")
 	errTimeout = errors.New("dhtitem: query timed out")
 )
 
@@ -65,14 +66,17 @@ type Config struct {
 }
 
 // Client looks items up and stores them. Its methods are safe for concurrent
-// use.
+// use. Use one for the whole process: all its calls share a limit of 32
+// queries at a time and, after a burst of 100, ten a second.
 type Client struct {
 	conn    net.PacketConn
 	lookup  func(ctx context.Context, host string) ([]netip.Addr, error)
 	closed  chan struct{}
 	done    chan struct{}
+	slots   chan struct{}              // the queries in flight
 	pending map[string]*query          // by transaction, under mu
 	known   map[netip.AddrPort]contact // under mu
+	pace    pacer
 	names   []string
 	close   func() error
 	mu      sync.Mutex
@@ -90,14 +94,17 @@ type contact struct {
 	id   ID
 }
 
-// New starts a client on c.Conn.
+// New starts a client on c.Conn. It sends nothing and resolves no name before
+// the first search.
 func New(c Config) (*Client, error) {
 	if c.Conn == nil {
-		return nil, errors.New("dhtitem: Config.Conn is nil")
+		return nil, errNoConn
 	}
 	cl := &Client{
 		conn: c.Conn, lookup: c.Lookup, names: c.Bootstrap,
 		closed: make(chan struct{}), done: make(chan struct{}),
+		slots:   make(chan struct{}, inFlight),
+		pace:    pacer{silent: map[netip.AddrPort]time.Time{}, stored: map[ID]putRecord{}},
 		pending: map[string]*query{}, known: map[netip.AddrPort]contact{},
 	}
 	if cl.lookup == nil {
@@ -181,6 +188,10 @@ func (c *Client) deliver(from netip.AddrPort, packet []byte) {
 
 // ask sends a query and returns the "r" of the answer.
 func (c *Client) ask(ctx context.Context, to netip.AddrPort, method string, args dict) (dict, error) {
+	if err := c.admit(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-c.slots }()
 	args["id"] = c.id[:]
 	q := &query{reply: make(chan dict, 1), to: to}
 	var tid [4]byte

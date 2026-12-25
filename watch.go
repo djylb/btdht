@@ -10,25 +10,28 @@ import (
 )
 
 const (
-	watched  = 4         // nodes asked by a poll
-	research = time.Hour // nodes come and go
+	watched  = 4             // nodes asked by a poll
+	research = 3 * time.Hour // about half of all nodes are gone by then
 )
 
 // Watcher asks for one item repeatedly. A poll costs four small packets and
-// their answers; once an hour, or when fewer than half of those nodes answer,
-// it is a full search.
+// their answers. A node that does not answer is not asked again, another one
+// takes its place. Every three hours, or when half of the eight nodes found
+// are used up, a poll is a full search.
 type Watcher struct {
 	due    time.Time
 	c      *Client
 	key    ed25519.PublicKey
 	salt   []byte
-	nodes  []netip.AddrPort
+	nodes  []netip.AddrPort // the closest first
 	mu     sync.Mutex
+	least  int   // with fewer nodes left it searches again
 	latest int64 // the number of the last item returned, -1 before
 }
 
 // Watch returns a Watcher of the item under key and salt. It does nothing
-// between polls and need not be closed.
+// between polls and need not be closed. Poll no more often than once a minute,
+// and less often while nothing is expected.
 func (c *Client) Watch(key ed25519.PublicKey, salt []byte) *Watcher {
 	return &Watcher{c: c, key: bytes.Clone(key), salt: bytes.Clone(salt), latest: -1}
 }
@@ -47,10 +50,9 @@ func (w *Watcher) Poll(ctx context.Context) (Item, error) {
 		}
 		w.nodes = w.nodes[:0]
 		for _, n := range s.closest() {
-			if len(w.nodes) < watched {
-				w.nodes = append(w.nodes, n.addr)
-			}
+			w.nodes = append(w.nodes, n.addr)
 		}
+		w.least = (len(w.nodes) + 1) / 2
 		w.due = time.Now().Add(research)
 	}
 	if s.item != nil && s.item.Seq <= w.latest {
@@ -63,14 +65,16 @@ func (w *Watcher) Poll(ctx context.Context) (Item, error) {
 	return it, err
 }
 
-// ask asks the known nodes and reports whether enough of them answered.
+// ask asks the closest known nodes, drops the silent ones and reports whether
+// enough answered and enough are left.
 func (w *Watcher) ask(ctx context.Context, s *search) bool {
 	target := Target(w.key, w.salt)
-	answers := make([]dict, len(w.nodes))
+	nodes := w.nodes[:min(watched, len(w.nodes))]
+	answers := make([]dict, len(nodes))
 	var wg sync.WaitGroup
-	for i, a := range w.nodes {
+	for i, a := range nodes {
 		wg.Go(func() {
-			args := dict{"target": target[:]}
+			args := dict{argTarget: target[:]}
 			if w.latest >= 0 {
 				args["seq"] = w.latest
 			}
@@ -78,12 +82,14 @@ func (w *Watcher) ask(ctx context.Context, s *search) bool {
 		})
 	}
 	wg.Wait()
-	n := 0
-	for _, r := range answers {
+	var left []netip.AddrPort
+	for i, r := range answers {
 		if r != nil {
-			n++
+			left = append(left, nodes[i])
 			s.offer(r)
 		}
 	}
-	return n > 0 && 2*n >= len(w.nodes)
+	enough := len(left) > 0 && 2*len(left) >= len(nodes)
+	w.nodes = append(left, w.nodes[len(nodes):]...)
+	return enough && len(w.nodes) >= w.least
 }

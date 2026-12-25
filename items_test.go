@@ -213,6 +213,23 @@ func TestNoWayOut(t *testing.T) {
 	})
 }
 
+// Bootstrap nodes that answer but name no others are no way in.
+func TestUselessBootstrap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwarm(20, 20)
+		s.each(func(_ int, n *fake) { n.table = nil })
+		d := s.join(t)
+		for range 100 {
+			if _, err := d.Get(t.Context(), public(testKey(5)), nil); !errors.Is(err, ErrNoAnswer) {
+				t.Fatal(err)
+			}
+		}
+		if n := s.count(); n != 2 {
+			t.Errorf("%d packets", n)
+		}
+	})
+}
+
 // The nodes of an earlier run replace the bootstrap nodes, and dead ones do
 // not keep it from starting.
 func TestState(t *testing.T) {

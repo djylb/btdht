@@ -14,8 +14,9 @@ const (
 	maxQueries   = 128 // of a search: nodes can name others without end
 )
 
-// ErrNoAnswer means that no node answered at all: there is no way to the
-// internet, or the network drops UDP.
+// ErrNoAnswer means that no node answered, bootstrap nodes aside: there is no
+// way to the internet, the network drops UDP, or its name server gives wrong
+// addresses for the bootstrap nodes.
 var ErrNoAnswer = errors.New("btdht: no node answered")
 
 // goal is what a search asks of the nodes on its way to a target.
@@ -37,6 +38,7 @@ type search struct {
 	list   []*candidate // the closest first, the bootstrap nodes last
 	heard  bool         // any node answered
 	guided bool         // the bootstrap nodes were added
+	joined bool         // a node answered that is no bootstrap node
 	failed int          // queries without an answer
 }
 
@@ -79,7 +81,7 @@ func (n *network) search(ctx context.Context, g goal) (*search, error) {
 	}
 	s.walk(ctx)
 	ended := ctx.Err() != nil || n.wire.cause(nil) != nil
-	if s.heard {
+	if s.joined {
 		n.learn(s, !ended) // a search that found enough early taught something too
 	}
 	if ctx.Err() != nil {
@@ -88,7 +90,7 @@ func (n *network) search(ctx context.Context, g goal) (*search, error) {
 	if err := n.wire.cause(nil); err != nil {
 		return s, err
 	}
-	if !s.heard {
+	if !s.joined {
 		n.unheard()
 		return s, ErrNoAnswer
 	}
@@ -227,11 +229,13 @@ func (s *search) take(o outcome) {
 	if o.err != nil {
 		_, refused := errors.AsType[*refusal](o.err)
 		s.heard = s.heard || refused
+		s.joined = s.joined || refused && !c.guide
 		s.failed++
 		c.state, c.silent = gone, errors.Is(o.err, errTimeout)
 		return
 	}
 	s.heard = true
+	s.joined = s.joined || !c.guide
 	c.state = answered
 	if t := o.r.body[argToken].str; len(t) > 0 {
 		c.token = t

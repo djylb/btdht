@@ -95,7 +95,9 @@ for all calls and both networks together:
   key from a shared secret if nobody else is to find it.
 - Nothing is guaranteed: nodes leave and may drop an item early.
 - A search takes a few seconds and typically some dozens of small packets.
-- A network that blocks UDP gives `ErrNoAnswer`.
+- A network that blocks UDP gives `ErrNoAnswer`. So does one whose name server
+  gives wrong addresses for the bootstrap nodes, as some do: set
+  `Config.Lookup` to resolve them another way, or start from a saved state.
 - This is BitTorrent traffic, which some networks detect, block or forbid. Let
   the user of a program decide. A client that is only created opens no socket,
   sends nothing and resolves no name; the first call does.

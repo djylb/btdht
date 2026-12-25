@@ -60,10 +60,10 @@ type search struct {
 	salt   []byte
 	list   []*candidate // the closest first, those without an ID last
 	ips    map[netip.Addr]bool
+	rests  map[netip.AddrPort]bool // nodes to leave alone
 	item   *Item
 	target ID
-	rests  map[netip.AddrPort]bool // nodes to leave alone
-	heard  bool                    // any node answered
+	heard  bool // any node answered
 }
 
 type outcome struct {

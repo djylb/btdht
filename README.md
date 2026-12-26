@@ -1,12 +1,22 @@
 # btdht
 
-BitTorrent DHT client for Go. Find torrent peers, or store and look up small
-signed values (BEP 44), without running a server.
+**Find torrent peers, or publish and look up small signed values, in the public
+BitTorrent DHT. No server of your own needed.**
 
-- IPv4 and IPv6 at once
-- Can share a UDP port with QUIC
-- Client only: it does not serve other nodes
-- Standard library only
+Use it when your program has to
+
+- find who else has a torrent, without a tracker;
+- let programs find each other by a public key, for example a home server whose
+  address changes: it signs its address, the others look it up;
+- share a few hundred bytes that anybody may read and only you can change.
+
+It is not for private or reliable storage. Everything in the DHT is public,
+nodes may forget a value early, and a lookup takes seconds. It is a client only
+and does not answer other nodes, so it is no way to run a DHT node.
+
+What you get: IPv4 and IPv6 searched together, one UDP port shared with QUIC if
+you like, a cheap `Watch` for changing values, and nothing but the standard
+library.
 
 ```sh
 go get github.com/djylb/btdht
@@ -45,8 +55,7 @@ _, err = d.Announce(ctx, infoHash, port)
 
 ## Good to know
 
-- Everything in the DHT is public. Encrypt private data.
-- Nodes may drop values early; delivery is not guaranteed.
+- Encrypt what others must not read.
 - Queries are rate limited. Use one `DHT` per process.
 - Save `d.State()` and pass it as `Config.State` for a faster start.
 

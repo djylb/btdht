@@ -171,10 +171,16 @@ func (d *DHT) putItem(ctx context.Context, it Item, last int64) (Stored, error) 
 		args["salt"] = text(it.Salt)
 	}
 	s, late, err := d.put(ctx, p, args)
+	if err != nil { // no node took it
+		if !again && late > 0 {
+			return Stored{}, &StaleError{Seq: it.Seq}
+		}
+		return Stored{}, err
+	}
 	if !again && late > s.IPv4+s.IPv6 {
 		return s, &StaleError{Seq: it.Seq} // another writer was faster
 	}
-	return s, err
+	return s, nil
 }
 
 // PutValue stores a value without a key and returns its place, by which

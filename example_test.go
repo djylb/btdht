@@ -30,6 +30,10 @@ func Example() {
 		return
 	}
 	found, err := d.Get(ctx, public, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	value, _ := btdht.ParseBytes(found.Value)
-	fmt.Printf("%s %v\n", value, err)
+	fmt.Printf("%s\n", value)
 }

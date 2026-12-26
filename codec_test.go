@@ -96,7 +96,10 @@ func TestSignLimits(t *testing.T) {
 		{[]byte("1:ab"), 0, 0, false},
 	} {
 		it, err := Sign(k, bytes.Repeat([]byte{1}, c.salt), c.seq, c.value)
-		if c.ok != (err == nil) || c.ok && it.Verify() != nil {
+		if err == nil {
+			err = it.Verify()
+		}
+		if c.ok != (err == nil) {
 			t.Errorf("%.20q, %d, %d: %v", c.value, c.salt, c.seq, err)
 		}
 	}

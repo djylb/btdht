@@ -177,8 +177,12 @@ func (w *wire) deliver(from netip.AddrPort, packet []byte) {
 	r, err := parseReply(packet)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err != nil {
+		w.stats.Dropped++
+		return
+	}
 	c := w.pending[r.tid]
-	if err != nil || c == nil || c.to != from {
+	if c == nil || c.to != from {
 		w.stats.Dropped++
 		return
 	}

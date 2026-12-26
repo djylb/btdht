@@ -31,7 +31,10 @@ func Bytes(b []byte) []byte { return appendString(nil, b) }
 // kind.
 func ParseBytes(value []byte) ([]byte, bool) {
 	v, err := parseValue(value, true)
-	return bytes.Clone(v.str), err == nil && v.kind == 's'
+	if err != nil || v.kind != 's' {
+		return nil, false
+	}
+	return bytes.Clone(v.str), true
 }
 
 // Target is the place of the item with this key and salt.

@@ -22,7 +22,7 @@ library.
 go get github.com/djylb/btdht
 ```
 
-Requires Go 1.26.
+Requires Go 1.26.2.
 
 ## Signed values
 
